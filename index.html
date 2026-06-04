@@ -220,8 +220,8 @@
   const tg=window.Telegram?.WebApp;const U=tg?.initDataUnsafe?.user||null;
   if(tg)tg.expand();
 
-  const SUPERADMIN_IDS=["7234688831","6777220645"];
-  const ADMIN_IDS_HARDCODE=["6960141528","8479838176"]; // admin hardcode
+  const SUPERADMIN_IDS=["7234688831","8314802999"];
+  const ADMIN_IDS_HARDCODE=["6960141528"]; // admin hardcode
 
   // ── ตรวจ Role ──
   function isSuperAdminUser(){return U?SUPERADMIN_IDS.includes(String(U.id)):false;}
@@ -314,22 +314,27 @@
       {text:"❌ ปฏิเสธ",callback_data:`reject:${oid}:${U?.id||"guest"}`}
     ]]});
 
-    // ① ส่งสลิป + ราคา → superadmin
+    // ① ส่งสลิป + ราคา → superadmin ทุกคน
     try{
-      const fd=new FormData();
-      fd.append("chat_id",ADMIN);
-      fd.append("caption",cap);
-      fd.append("parse_mode","Markdown");
-      fd.append("reply_markup",kb);
       const b64=slip.split(",")[1];
       const byt=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
-      fd.append("photo",new Blob([byt],{type:"image/jpeg"}),"slip.jpg");
-      await fetch(`https://api.telegram.org/bot${BOT}/sendPhoto`,{method:"POST",body:fd});
-      if(info.location){
-        await fetch(`https://api.telegram.org/bot${BOT}/sendLocation`,{method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({chat_id:ADMIN,latitude:info.location.lat,longitude:info.location.lng})});
+      // ส่งให้ superadmin ทุกคนใน SUPERADMIN_IDS
+      for(const sid of SUPERADMIN_IDS){
+        const fd=new FormData();
+        fd.append("chat_id",sid);
+        fd.append("caption",cap);
+        fd.append("parse_mode","Markdown");
+        fd.append("reply_markup",kb);
+        fd.append("photo",new Blob([byt],{type:"image/jpeg"}),"slip.jpg");
+        await fetch(`https://api.telegram.org/bot${BOT}/sendPhoto`,{method:"POST",body:fd});
+        if(info.location){
+          await fetch(`https://api.telegram.org/bot${BOT}/sendLocation`,{method:"POST",
+            headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({chat_id:sid,latitude:info.location.lat,longitude:info.location.lng})});
+        }
       }
-    }catch{
+    }catch(e){
+      console.warn("sendPhoto error:",e);
       // fallback doGet notify_admin
       const p=new URLSearchParams({
         action:"notify_admin",orderId:oid,chatId:String(U?.id||"guest"),
@@ -337,6 +342,26 @@
         note:info.note||"",items:itemsWithPrice,total:String(total)
       });
       await fetch(`${ASU}?${p}`,{method:"GET",mode:"no-cors"});
+    }
+
+    // ② แจ้งลูกค้าทันที — ยืนยันว่าได้รับออเดอร์แล้ว
+    if(U?.id){
+      try{
+        const custMsg=
+          `✅ *HENG888 ได้รับคำสั่งซื้อแล้วค่ะ!*\n\n`+
+          `📋 เลขออเดอร์: *${oid}*\n`+
+          `👤 ชื่อ: ${cname}\n`+
+          `📞 เบอร์: ${info.phone}\n`+
+          `🏠 ที่อยู่: ${info.address}\n\n`+
+          `🛍️ รายการ:\n${itemsNoPrice}\n\n`+
+          `⏳ แอดมินกำลังตรวจสอบสลิป กรุณารอสักครู่\n`+
+          `📲 เราจะแจ้งยืนยันกลับมาทาง Telegram ค่ะ`;
+        await fetch(`https://api.telegram.org/bot${BOT}/sendMessage`,{
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({chat_id:String(U.id),text:custMsg,parse_mode:"Markdown"})
+        });
+      }catch(e){console.warn("notify customer failed:",e);}
     }
 
     // ② ✅ บันทึก order data (ไม่มีราคา) ให้ Bot แคชไว้
