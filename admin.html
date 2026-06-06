@@ -318,7 +318,16 @@
   async function loadProducts(){const s=await getDocs(collection(db,"shops",SHOP,"products"));return s.docs.map(d=>({docId:d.id,...d.data()})).sort((a,b)=>(a.brand||"").localeCompare(b.brand||""));}
   async function loadOrders(){const s=await getDocs(collection(db,"orders"));return s.docs.map(d=>({docId:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));}
   async function loadBank(){try{const s=await getDoc(doc(db,"settings","bank"));if(s.exists())return s.data();}catch{}return{bankName:"กสิกรไทย",accountNumber:"123-4-56789-0",accountHolder:"HENG888",logoUrl:""};}
-  async function saveBank(data){await setDoc(doc(db,"settings","bank"),{...data,updatedAt:serverTimestamp()},{merge:true});}
+  async function saveBank(data){
+    const ref=doc(db,"settings","bank");
+    try{
+      // ลอง setDoc merge ก่อน (ใช้ได้ทั้ง create และ update)
+      await setDoc(ref,{...data,updatedAt:serverTimestamp()},{merge:true});
+    }catch(e){
+      console.error("saveBank setDoc error:",e.code, e.message);
+      throw e;
+    }
+  }
   async function saveProd(data,docId){const ref=docId?doc(db,"shops",SHOP,"products",docId):doc(db,"shops",SHOP,"products",data.id||Date.now().toString());await setDoc(ref,data,{merge:true});}
   async function delProd(docId){await deleteDoc(doc(db,"shops",SHOP,"products",docId));}
   async function saveBrand(data,docId){const ref=docId?doc(db,"shops",SHOP,"brands",docId):doc(db,"shops",SHOP,"brands",data.key||Date.now().toString());await setDoc(ref,data,{merge:true});}
@@ -349,17 +358,23 @@
       r.onload=ev=>{
         const img=new Image();img.onerror=rej;
         img.onload=()=>{
-          // ✅ 300×300px PNG — คมชัด ไม่แตก เหมาะสำหรับโลโก้ธนาคาร
-          const size=300;
+          // ✅ 150×150px JPEG quality 0.9 — คมชัดพอ ขนาดเล็ก ~15-30KB
+          // Firestore document limit 1MB → ปลอดภัย
+          const size=150;
           const sq=Math.min(img.width,img.height);
           const sx=(img.width-sq)/2,sy=(img.height-sq)/2;
           const c=document.createElement("canvas");c.width=size;c.height=size;
           const ctx=c.getContext("2d");
-          // พื้นหลังโปร่งใส (PNG รองรับ)
-          ctx.clearRect(0,0,size,size);
+          ctx.fillStyle="#ffffff";
+          ctx.fillRect(0,0,size,size);
           ctx.drawImage(img,sx,sy,sq,sq,0,0,size,size);
-          // PNG ไม่บีบอัด ไม่สูญเสียคุณภาพ
-          res(c.toDataURL("image/png"));
+          const b64=c.toDataURL("image/jpeg",0.9);
+          // ตรวจขนาด — ถ้าเกิน 200KB ลด quality ลง
+          if(b64.length>270000){
+            res(c.toDataURL("image/jpeg",0.7));
+          }else{
+            res(b64);
+          }
         };img.src=ev.target.result;
       };r.readAsDataURL(file);
     });
@@ -943,7 +958,14 @@
           await saveBank({bankName,accountNumber,accountHolder,logoUrl});
           S.bank={bankName,accountNumber,accountHolder,logoUrl};
           toast("บันทึกข้อมูลบัญชีแล้วค่ะ");set({tab:"settings"});
-        }catch(e){btn.disabled=false;btn.innerHTML='<i class="ti ti-device-floppy"></i> บันทึกข้อมูลบัญชี';toast("บันทึกไม่สำเร็จ","error");}
+        }catch(e){
+          btn.disabled=false;
+          btn.innerHTML='<i class="ti ti-device-floppy"></i> บันทึกข้อมูลบัญชี';
+          const msg=e.code==="permission-denied"?"ไม่มีสิทธิ์ — ตรวจสอบ Firestore Rules":
+                    e.code==="unavailable"?"ไม่มีอินเทอร์เน็ต":
+                    "บันทึกไม่สำเร็จ: "+(e.message||e.code||"unknown");
+          toast(msg,"error");
+        }
       });
       // ลบรูปธนาคาร
       document.getElementById("del-bank-logo")?.addEventListener("click",()=>{
